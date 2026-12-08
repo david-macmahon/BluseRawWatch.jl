@@ -2,5 +2,57 @@ using BluseRawWatch
 using Test
 
 @testset "BluseRawWatch.jl" begin
-    # Write your tests here.
+    @testset "stage_recipe" begin
+        src = mktempdir()
+        name = "MeerKAT-array_1-20220720T183706Z.bfr5"
+        srcfile = joinpath(src, name)
+        write(srcfile, "recipe-data-1")
+
+        # Staging into a nonexistent destdir creates it:
+        destdir = joinpath(src, "nonexistent", "stage")
+        staged = stage_recipe(srcfile; destdir=destdir, keep=2)
+        @test staged == joinpath(destdir, name)
+        @test isfile(staged)
+        @test read(staged, String) == "recipe-data-1"
+        # No temp files left behind:
+        @test filter(f -> occursin(".tmp.", f), readdir(destdir)) == String[]
+
+        # Staging a missing file errors:
+        @test_throws ErrorException stage_recipe(
+            joinpath(src, "nosuchfile.bfr5"); destdir=destdir, keep=2)
+        # ...and the failed temp file was cleaned up:
+        @test filter(f -> occursin(".tmp.", f), readdir(destdir)) == String[]
+    end
+
+    @testset "prune_staged" begin
+        src = mktempdir()
+        destdir = mktempdir()
+        # Stage 5 recipes with sleeps between so their mtimes are strictly
+        # increasing (recipe-5 newest); keep=2 must retain 4 and 5:
+        for i in 1:5
+            p = joinpath(src, "recipe-$i.bfr5")
+            write(p, "data-$i")
+            stage_recipe(p; destdir=destdir, keep=100)
+            sleep(0.05)
+        end
+        staged = filter(f -> endswith(f, ".bfr5"),
+                        joinpath.(destdir, readdir(destdir)))
+        @test length(staged) == 5
+        # Files were staged sequentially, so recipe-5 has the newest mtime
+        # and recipe-1 the oldest; keep=2 must retain recipe-4 and recipe-5.
+        # Also plant a leftover temp file from an interrupted copy:
+        tmp = joinpath(destdir, "recipe-3.bfr5.tmp.12345")
+        write(tmp, "partial")
+        BluseRawWatch.prune_staged(destdir; keep=2)
+        remaining = sort(readdir(destdir))
+        @test remaining == ["recipe-4.bfr5", "recipe-5.bfr5"]
+        # Newest two survive, older ones and the temp file are gone:
+        @test read(joinpath(destdir, "recipe-5.bfr5"), String) == "data-5"
+        @test read(joinpath(destdir, "recipe-4.bfr5"), String) == "data-4"
+    end
+
+    @testset "BFR5_CHANNEL" begin
+        # Must match BFR5_CHANNEL in BluseBeamformerRecipes:
+        @test BFR5_CHANNEL == "bfr5_generated"
+    end
 end

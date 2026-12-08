@@ -1,8 +1,6 @@
 module BluseRawWatch
 
-export rediskey
-export dirwatcher_callback
-export run_watcher
+export rediskey, dirwatcher_callback, run_watcher, stage_recipe, BFR5_CHANNEL
 
 using Redis
 using INotify
@@ -49,6 +47,81 @@ function dirwatcher_callback(dir_event_name; redis, key)
             showerror(stderr, exc, bt)
             println(stderr)
         end
+    end
+end
+
+# Channel on which BluseBeamformerRecipes' bfr5_generator publishes the full
+# path of each newly completed bfr5 file (see notify_bfr5! there).  Must
+# match BFR5_CHANNEL in BluseBeamformerRecipes.
+const BFR5_CHANNEL = "bfr5_generated"
+
+# Local directory (ideally tmpfs or other non-NFS local storage) into which
+# newly generated bfr5 files are copied so that seticore execs can use a
+# --recipe_dir that avoids NFS reads:
+stage_dir() = get(ENV, "BLUSE_BFR5_STAGE_DIR", "/dev/shm/bluse-stage/bfr5")
+
+# Number of staged recipes to keep (older ones are pruned):
+stage_keep() = parse(Int, get(ENV, "BLUSE_BFR5_KEEP", "5"))
+
+"""
+    stage_recipe(path; destdir=stage_dir(), keep=stage_keep())
+
+Copy the bfr5 file `path` into the local staging directory `destdir`,
+staging to a temp name and renaming atomically so that a concurrent reader
+(i.e. a seticore exec) never sees a partial copy.  Afterwards `destdir` is
+pruned, deleting leftover temp files and the oldest staged recipes beyond
+the newest `keep`.  Returns the staged path.
+"""
+function stage_recipe(path; destdir=stage_dir(), keep=stage_keep())
+    isfile(path) || error("no such file: \"$path\"")
+    mkpath(destdir)
+    final = joinpath(destdir, basename(path))
+    tmp = joinpath(destdir, basename(path) * ".tmp.$(getpid())")
+    try
+        cp(path, tmp; force=true)
+        mv(tmp, final; force=true)
+    catch
+        rm(tmp; force=true)
+        rethrow()
+    end
+    prune_staged(destdir; keep=keep)
+    return final
+end
+
+"""
+    prune_staged(destdir; keep=stage_keep())
+
+Delete leftover `.tmp.<pid>` temp files (only this process creates them and
+their renames are atomic, so any leftover is stale) and the oldest staged
+recipes beyond the newest `keep` in `destdir`.
+"""
+function prune_staged(destdir; keep=stage_keep())
+    files = filter(isfile, joinpath.(destdir, readdir(destdir)))
+    for f in files
+        occursin(".tmp.", basename(f)) && rm(f; force=true)
+    end
+    files = filter(f -> !occursin(".tmp.", basename(f)), files)
+    sort!(files; by=mtime, rev=true)
+    for f in files[keep+1:end]
+        @info "pruning old staged recipe $f"
+        rm(f; force=true)
+    end
+    nothing
+end
+
+# Subscription callback for BFR5_CHANNEL messages.  Each message is the full
+# path of a completed bfr5 file.  Errors are logged here and never propagate
+# to the subscription loop: a failed staging degrades to the analyzer's NFS
+# recipe fallback and must never take down the watcher.
+function bfr5_callback(message)
+    path = strip(message)
+    @info "got bfr5 notification" path
+    try
+        staged = stage_recipe(path)
+        @info "staged recipe copy" staged
+    catch err
+        showerror(stderr, err, catch_backtrace())
+        println(stderr)
     end
 end
 
