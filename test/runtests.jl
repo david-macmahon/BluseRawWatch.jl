@@ -1,4 +1,5 @@
 using BluseRawWatch
+using Logging
 using Test
 
 @testset "BluseRawWatch.jl" begin
@@ -66,5 +67,20 @@ using Test
     @testset "BFR5_CHANNEL" begin
         # Must match BFR5_CHANNEL in BluseBeamformerRecipes:
         @test BFR5_CHANNEL == "bfr5_generated"
+    end
+
+    @testset "bfr5_callback error handling" begin
+        # A message pointing at a nonexistent file must NOT throw out of the
+        # callback (a failed staging degrades to the analyzer's NFS fallback
+        # and must never take down the subscription loop), and must log a
+        # proper Warn (no raw showerror/backtrace dump to stderr):
+        logger = Test.TestLogger(min_level=Logging.Info)
+        with_logger(logger) do
+            @test BluseRawWatch.bfr5_callback(
+                joinpath(mktempdir(), "nosuch.bfr5")) === nothing
+        end
+        warns = [r for r in logger.logs if r.level == Logging.Warn]
+        @test length(warns) == 1
+        @test occursin("recipe staging failed", warns[1].message)
     end
 end

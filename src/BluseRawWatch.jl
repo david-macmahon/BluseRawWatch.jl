@@ -143,8 +143,8 @@ function bfr5_callback(message)
         staged = stage_recipe(path)
         @info "staged recipe copy" staged
     catch err
-        showerror(stderr, err, catch_backtrace())
-        println(stderr)
+        @warn "recipe staging failed; the analyzer will fall back to the " *
+              "NFS recipe" path error=sprint(showerror, err)
     end
 end
 

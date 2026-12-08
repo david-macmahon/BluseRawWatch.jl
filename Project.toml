@@ -1,7 +1,7 @@
 name = "BluseRawWatch"
 uuid = "ee334479-6f21-49fc-a9ed-05530e45cd44"
 authors = ["David MacMahon <davidm@astro.berkeley.edu> and contributors"]
-version = "0.3.0"
+version = "0.3.1"
 
 [deps]
 INotify = "9e73f634-81c6-42cf-8211-fb9f7b28b16d"
@@ -13,7 +13,8 @@ Redis = "1.0.0"
 julia = "1.6"
 
 [extras]
+Logging = "56ddb016-857b-54e1-b83d-db4d58db5568"
 Test = "8dfed614-e22c-5e08-85e1-65c5234f0b40"
 
 [targets]
-test = ["Test"]
+test = ["Logging", "Test"]
