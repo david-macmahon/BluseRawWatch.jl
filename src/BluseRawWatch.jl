@@ -1,6 +1,7 @@
 module BluseRawWatch
 
-export rediskey, dirwatcher_callback, run_watcher, stage_recipe, BFR5_CHANNEL
+export rediskey, dirwatcher_callback, run_watcher, stage_recipe,
+    stage_target, BFR5_CHANNEL
 
 using Redis
 using INotify
@@ -109,12 +110,34 @@ function prune_staged(destdir; keep=stage_keep())
     nothing
 end
 
-# Subscription callback for BFR5_CHANNEL messages.  Each message is the full
-# path of a completed bfr5 file.  Errors are logged here and never propagate
-# to the subscription loop: a failed staging degrades to the analyzer's NFS
-# recipe fallback and must never take down the watcher.
+"""
+    stage_target(message, hostname)
+
+Parse a `BFR5_CHANNEL` message — `<path>` optionally followed by a space and
+a comma-separated list of host names — and return the path of the file to
+stage if `hostname` should stage it, or `nothing` if it should skip staging
+(i.e. a host list is present and `hostname` is not in it).  A message
+without a host list is staged on every host.
+"""
+function stage_target(message, hostname)
+    parts = split(strip(message))
+    isempty(parts) && return nothing
+    path = String(parts[1])
+    length(parts) < 2 && return path
+    hostname in split(parts[2], ',') || return nothing
+    return path
+end
+
+# Subscription callback for BFR5_CHANNEL messages.  Errors are logged here
+# and never propagate to the subscription loop: a failed staging degrades to
+# the analyzer's NFS recipe fallback and must never take down the watcher.
 function bfr5_callback(message)
-    path = strip(message)
+    host = split(gethostname(), '.')[1]
+    path = stage_target(message, host)
+    if path === nothing
+        @debug "skipping recipe staging; $host not in the host list" message
+        return
+    end
     @info "got bfr5 notification" path
     try
         staged = stage_recipe(path)

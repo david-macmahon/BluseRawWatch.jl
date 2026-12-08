@@ -51,6 +51,18 @@ using Test
         @test read(joinpath(destdir, "recipe-4.bfr5"), String) == "data-4"
     end
 
+    @testset "stage_target" begin
+        path = "/home/obs/bfr5/MeerKAT-array_1-20220720T183706Z.bfr5"
+        # No host list -> stage everywhere:
+        @test stage_target(path, "blpn127") == path
+        # Host in the list -> stage:
+        @test stage_target(path * " blpn64,blpn66", "blpn64") == path
+        # Host not in the list -> skip:
+        @test stage_target(path * " blpn64,blpn66", "blpn127") === nothing
+        # Empty message -> nothing:
+        @test stage_target("", "blpn64") === nothing
+    end
+
     @testset "BFR5_CHANNEL" begin
         # Must match BFR5_CHANNEL in BluseBeamformerRecipes:
         @test BFR5_CHANNEL == "bfr5_generated"
